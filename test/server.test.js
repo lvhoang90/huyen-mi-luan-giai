@@ -723,11 +723,14 @@ test('đăng nhập ISA dùng chung: có tài khoản thì vào luôn, chưa có
   h.close();
 });
 
-test('đăng nhập ISA: email quản trị phải qua mã gửi email; tắt được bằng HUYENMY_SSO=off; trung tâm lỗi thì im lặng', async () => {
+test('đăng nhập ISA: email quản trị vào được như người dùng thường; tắt được bằng HUYENMY_SSO=off; trung tâm lỗi thì im lặng', async () => {
   const h = await harness({}, async () => ({ ok: true, user: { email: 'admin@x.vn' } }));
   h.setCookie('isa_sso', SID);
-  assert.equal((await h.call('POST', '/api/auth/sso', {})).status, 403);
-  assert.equal((await h.call('GET', '/api/me')).body.user, null); h.close();
+  const need = (await h.call('POST', '/api/auth/sso', {})).body;
+  assert.equal(need.needsSignup, true);
+  const made = (await h.call('POST', '/api/auth/sso', { create: true })).body;
+  assert.equal(made.user.role, 'admin');
+  assert.equal((await h.call('GET', '/api/me')).body.user.email, 'admin@x.vn'); h.close();
   const off = await harness({ HUYENMY_SSO: 'off' }, async () => ({ ok: true, user: { email: 'a@b.vn' } })); off.setCookie('isa_sso', SID);
   assert.equal((await off.call('POST', '/api/auth/sso', {})).status, 404); off.close();
   const bad = await harness({}, async () => { throw new Error('hết giờ'); }); bad.setCookie('isa_sso', SID);

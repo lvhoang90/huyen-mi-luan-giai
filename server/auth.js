@@ -87,17 +87,16 @@ export function createAuth({ db, pepper, adminEmails = [], mailer = sendMail, no
 
   /** Đăng nhập bằng tài khoản ISA dùng chung: email đã được trung tâm xác minh (không nhận từ trình duyệt).
    *  Có tài khoản Huyền My rồi thì cấp phiên. Chưa có thì chỉ tạo khi người dùng đã tự bấm đăng ký (`create`), với đúng các ô đồng ý họ chọn.
-   *  Email quản trị luôn phải qua mã gửi email: quyền cao không dựa vào bên ngoài. */
+   *  Email quản trị được đối xử như người dùng thường (chủ sản phẩm đã chốt); vai trò admin vẫn do danh sách ADMIN_EMAILS quyết định. */
   function loginSso(emailRaw, { ref = null, create = false, consentMemory = false, remind = false } = {}) {
     const email = normEmail(emailRaw), t = now();
     if (!validEmail(email)) return { ok: false, status: 400, error: 'Email từ tài khoản ISA chưa hợp lệ.' };
-    if (admins.has(email)) return { ok: false, status: 403, error: 'Tài khoản quản trị cần đăng nhập bằng mã gửi email.' };
     let user = db.prepare('SELECT * FROM users WHERE email = ?').get(email), isNew = false;
     if (!user) {
       if (!create) return { ok: true, needsSignup: true, email };
       isNew = true;
       db.prepare('INSERT INTO users(email, created_at, last_login, role, consent_memory, consent_at, ref) VALUES (?,?,?,?,?,?,?)')
-        .run(email, t, t, 'user', consentMemory ? 1 : 0, consentMemory ? t : null, ref);
+        .run(email, t, t, admins.has(email) ? 'admin' : 'user', consentMemory ? 1 : 0, consentMemory ? t : null, ref);
     } else db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(t, user.id);
     user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
     if (isNew && remind === true) db.prepare('UPDATE users SET remind_optin = 1, remind_token = COALESCE(remind_token, ?), remind_count = 0 WHERE id = ?').run(newToken(), user.id);
