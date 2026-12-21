@@ -7,9 +7,9 @@ import { computeMetrics, wilson, insights } from '../server/admin.js';
 import { cleanProps, ingest } from '../server/events.js';
 import { openDb } from '../server/db.js';
 
-function harness(env = {}) {
+function harness(env = {}, ssoFetch) {
   const db = openDb(':memory:'); const mails = []; let t = Date.UTC(2026, 9, 4, 3, 0, 0);
-  const api = createApi({ db, env: { ADMIN_EMAILS: 'admin@x.vn', ...env }, mailer: async (m) => { mails.push(m); }, now: () => t });
+  const api = createApi({ db, env: { ADMIN_EMAILS: 'admin@x.vn', ...env }, mailer: async (m) => { mails.push(m); }, ssoFetch, now: () => t });
   const server = http.createServer(async (req, res) => { const { pathname } = new URL(req.url, 'http://x'); if (pathname === '/__gate') { const id = api.chatGate(req, res); if (id) res.end('ok'); return; } if (!(await api.handle(req, res, pathname))) { res.writeHead(404); res.end(); } });
   return new Promise((resolve) => server.listen(0, () => {
     const base = `http://127.0.0.1:${server.address().port}`; let jar = {};
@@ -18,7 +18,7 @@ function harness(env = {}) {
       for (const c of r.headers.getSetCookie?.() ?? []) { const [kv] = c.split(';'); const i = kv.indexOf('='); jar[kv.slice(0, i)] = kv.slice(i + 1); if (/Max-Age=0/.test(c)) delete jar[kv.slice(0, i)]; }
       const text = await r.text(); let j = null; try { j = JSON.parse(text); } catch {} return { status: r.status, body: j, text };
     };
-    resolve({ db, api, mails, call, tick: (ms) => { t += ms; }, newJar: () => { jar = {}; }, close: () => server.close() });
+    resolve({ db, api, mails, call, tick: (ms) => { t += ms; }, newJar: () => { jar = {}; }, setCookie: (k, v) => { jar[k] = v; }, close: () => server.close() });
   }));
 }
 const codeOf = (m) => /(\d{6})/.exec(m.text)[1];
@@ -693,4 +693,43 @@ test('SEO: robots.txt và sitemap.xml là tệp thật, trang chủ có canonica
   const ld = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
   assert.equal(ld['@type'], 'WebApplication'); assert.equal(ld.offers.price, '0'); assert.equal(ld.inLanguage, 'vi'); assert.equal(ld.publisher.url, 'https://isavn.edu.vn/');
   assert.match(html, /href="https:\/\/isavietnam\.app\/"/);
+});
+
+const SID = 'A'.repeat(43);
+test('đăng nhập ISA dùng chung: có tài khoản thì vào luôn, chưa có thì chỉ tạo khi người dùng tự bấm và chọn ô đồng ý', async () => {
+  let hub = { ok: true, user: { email: 'Hoa@Gmail.com', name: 'Hoa' } }, seen = [];
+  const h = await harness({}, async (sid) => { seen.push(sid); return hub; });
+  // không có cookie isa_sso: im lặng, không hỏi trung tâm
+  assert.deepEqual((await h.call('POST', '/api/auth/sso', {})).body, { ok: true, sso: false }); assert.equal(seen.length, 0);
+  h.setCookie('isa_sso', SID);
+  // chưa có tài khoản: không tự tạo, trả email để hiện hộp đăng ký
+  let r = (await h.call('POST', '/api/auth/sso', {})).body;
+  assert.deepEqual([r.sso, r.needsSignup, r.email], [true, true, 'hoa@gmail.com']); assert.equal(seen[0], SID);
+  assert.equal(h.db.prepare('SELECT COUNT(*) c FROM users').get().c, 0);
+  assert.equal((await h.call('GET', '/api/me')).body.user, null);
+  // người dùng tự bấm đăng ký, không chọn ô nhớ trò chuyện: tạo tài khoản đúng như đã chọn
+  r = (await h.call('POST', '/api/auth/sso', { create: true, consentMemory: false, remind: false, email: 'ke-gian@x.vn' })).body;
+  assert.equal(r.user.email, 'hoa@gmail.com', 'không nhận email từ trình duyệt'); assert.equal(r.isNew, true); assert.equal(r.user.consentMemory, false); assert.equal(r.user.remind, false);
+  assert.equal((await h.call('GET', '/api/me')).body.user.email, 'hoa@gmail.com');
+  // lần sau (thiết bị khác): có tài khoản thì cấp phiên luôn, giữ nguyên lựa chọn cũ
+  h.newJar(); h.setCookie('isa_sso', SID);
+  r = (await h.call('POST', '/api/auth/sso', {})).body; assert.equal(r.user.email, 'hoa@gmail.com'); assert.equal(r.isNew, false);
+  // trung tâm không nhận ra cookie hoặc lỗi: im lặng
+  h.newJar(); h.setCookie('isa_sso', SID); hub = { ok: true, user: null };
+  assert.deepEqual((await h.call('POST', '/api/auth/sso', {})).body, { ok: true, sso: false });
+  // cookie sai dạng: không hỏi trung tâm
+  h.newJar(); h.setCookie('isa_sso', 'x"y'); seen.length = 0; hub = { ok: true, user: { email: 'hoa@gmail.com' } };
+  assert.equal((await h.call('POST', '/api/auth/sso', {})).body.sso, false); assert.equal(seen.length, 0);
+  h.close();
+});
+
+test('đăng nhập ISA: email quản trị phải qua mã gửi email; tắt được bằng HUYENMY_SSO=off; trung tâm lỗi thì im lặng', async () => {
+  const h = await harness({}, async () => ({ ok: true, user: { email: 'admin@x.vn' } }));
+  h.setCookie('isa_sso', SID);
+  assert.equal((await h.call('POST', '/api/auth/sso', {})).status, 403);
+  assert.equal((await h.call('GET', '/api/me')).body.user, null); h.close();
+  const off = await harness({ HUYENMY_SSO: 'off' }, async () => ({ ok: true, user: { email: 'a@b.vn' } })); off.setCookie('isa_sso', SID);
+  assert.equal((await off.call('POST', '/api/auth/sso', {})).status, 404); off.close();
+  const bad = await harness({}, async () => { throw new Error('hết giờ'); }); bad.setCookie('isa_sso', SID);
+  assert.deepEqual((await bad.call('POST', '/api/auth/sso', {})).body, { ok: true, sso: false }); bad.close();
 });

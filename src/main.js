@@ -427,6 +427,7 @@ function buildSignup(host, { title, done, canSkip = true }) {
       h('label', { className: 'su-consent' }, consent, h('span', { textContent: 'Cho My nhớ cuộc trò chuyện của mình: lần sau chỉ cần nhập email là My đưa bạn về đúng chỗ đang dở, kể cả trên máy khác, không hỏi lại từ đầu (lưu trên máy chủ, bạn xóa được bất cứ lúc nào). Không chọn thì My chỉ nhớ trên thiết bị này.' })),
       h('label', { className: 'su-consent' }, remind, h('span', { textContent: 'Gửi cho mình một email nhắc nhẹ khi đến lúc kể tiếp (tối đa một thư mỗi tuần, hủy được bất cứ lúc nào). Không chọn thì My không gửi gì ngoài mã đăng nhập.' })),
       h('p', { className: 'su-legal' }, 'Khi tiếp tục, bạn đồng ý với ', h('a', { href: '/terms.html', target: '_blank', rel: 'noopener', textContent: 'Điều khoản' }), ' và ', h('a', { href: '/privacy.html', target: '_blank', rel: 'noopener', textContent: 'Chính sách quyền riêng tư' }), '.'),
+      ...(ACCOUNT.sso ? [h('button', { className: 'btn', textContent: `Tạo tài khoản bằng email ISA (${ACCOUNT.sso.email})`, onclick: createSso })] : [h('a', { className: 'su-legal', href: 'https://isavietnam.app/dang-nhap?auto=1&next=' + encodeURIComponent(location.href), textContent: 'Dùng tài khoản ISA' })]),
       msg, h('div', { className: 'su-actions' }, go, ...(canSkip ? [skip] : [])));
     email.focus();
   };
@@ -444,6 +445,15 @@ function buildSignup(host, { title, done, canSkip = true }) {
     go.disabled = false;
     if (!r.ok) { msg.textContent = r.error || 'Chưa gửi được mã, bạn thử lại nhé.'; return; }
     step2();
+  };
+  const createSso = async () => {
+    msg.textContent = '';
+    const wantsMemory = consent.checked;
+    const r = await apiJson('/api/auth/sso', 'POST', { create: true, consentMemory: wantsMemory, remind: remind.checked });
+    if (!r.ok || !r.user) { msg.textContent = r.error || 'Chưa tạo được tài khoản, bạn thử lại nhé.'; return; }
+    ACCOUNT.user = r.user; ACCOUNT.sso = null; showAdmin(); track('signup_verified', { isNew: !!r.isNew, via: 'sso' });
+    if (wantsMemory) { ACCOUNT.user.consentMemory = true; scheduleSync(); }
+    done(true);
   };
   again.onclick = async () => { const r = await apiJson('/api/auth/request', 'POST', { email: email.value }); msg.textContent = r.ok ? 'My đã gửi lại mã.' : (r.error || 'Chưa gửi lại được.'); };
   const verify = async () => {
@@ -806,6 +816,12 @@ track('landing_view', { ref: urlRef, gv: GV });
 try { const nav = performance.getEntriesByType('navigation')[0]; if (nav && nav.type !== 'navigate') track('page_reload', { type: nav.type, step: load()?.phase ?? 'new' }); } catch {}
 const meReady = fetch('/api/me' + (urlRef ? `?ref=${urlRef}` : '')).then((r) => r.json()).then(async (me) => {
   ACCOUNT = { accounts: !!me.accounts, user: me.user ?? null, refCode: me.refCode ?? '' };
+  // Đăng nhập chung ISA: nếu trình duyệt đã đăng nhập ở cổng ISA, máy chủ tự hỏi cổng xác nhận (không bao giờ tin email do trình duyệt gửi). Lỗi thì lặng lẽ bỏ qua.
+  if (ACCOUNT.accounts && !ACCOUNT.user) {
+    const r = await apiJson('/api/auth/sso', 'POST', {}).catch(() => null);
+    if (r?.ok && r.sso && r.user) ACCOUNT.user = r.user;
+    else if (r?.ok && r.sso && r.needsSignup && r.email) ACCOUNT.sso = { email: r.email };
+  }
   $('#btn-account').hidden = !ACCOUNT.accounts; showAdmin();
   $('#veil-login').hidden = !ACCOUNT.accounts || !!ACCOUNT.user;
   if (ACCOUNT.user) import('./gift.js').then((m) => m.showGifts()).catch(() => {}); // quà từ Admin: màn chúc mừng, đóng xong mới đánh dấu đã xem
