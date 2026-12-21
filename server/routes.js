@@ -16,7 +16,7 @@ import { createGifts, rankTesters } from './gifts.js';
 const DAY = 86_400_000;
 export const ANON_LIMIT_MS = 32 * 60_000; // 30 phút + 2 phút châm chước
 
-export function createApi({ db, env = process.env, mailer, now = () => Date.now() }) {
+export function createApi({ db, env = process.env, mailer, ssoFetch, now = () => Date.now() }) {
   const accountsOn = (env.HUYENMY_ACCOUNTS ?? 'on') !== 'off';
   const adminEmails = String(env.ADMIN_EMAILS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const pepper = env.HUYENMY_PEPPER || crypto.randomBytes(16).toString('hex');
@@ -32,6 +32,10 @@ export function createApi({ db, env = process.env, mailer, now = () => Date.now(
   const dailyCap = +env.HUYENMY_DAILY_TURNS || 200;
   const send = mailer ?? ((m) => sendMail(m, env));
   const lastHookMail = new Map();
+  // Đăng nhập ISA dùng chung: hỏi trung tâm cookie isa_sso là ai. Tắt bằng HUYENMY_SSO=off; địa chỉ đổi được bằng ISA_SSO_URL; kiểm thử truyền `ssoLookup`.
+  const ssoOn = (env.HUYENMY_SSO ?? 'on') !== 'off', ssoHits = new Map();
+  const ssoUrl = env.ISA_SSO_URL || 'https://isavietnam.app/api/sso?a=me';
+  const ssoLookup = ssoFetch ?? (async (sid) => { const r = await fetch(ssoUrl, { headers: { cookie: 'isa_sso=' + sid }, signal: AbortSignal.timeout(3000) }); return r.ok ? r.json() : null; });
 
   const enc = (s) => { if (!dataKey) return 'p:' + s; const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', dataKey, iv); const b = Buffer.concat([c.update(s, 'utf8'), c.final()]); return 'e:' + Buffer.concat([iv, c.getAuthTag(), b]).toString('base64'); };
   const dec = (s) => { if (!s) return null; if (s.startsWith('p:')) return s.slice(2); if (!dataKey) return null; const b = Buffer.from(s.slice(2), 'base64'); const d = crypto.createDecipheriv('aes-256-gcm', dataKey, b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8'); };
@@ -102,6 +106,16 @@ export function createApi({ db, env = process.env, mailer, now = () => Date.now(
     return id.anon.slice(0, 8);
   }
 
+  /** Nối người ẩn danh với tài khoản để hành trình trước và sau đăng ký thành một người. */
+  function linkAnon(req, id, r, anonRow) {
+    try {
+      const d = db.prepare('SELECT device, os, browser FROM anon WHERE id = ?').get(id.anon) ?? deviceOf(req.headers['user-agent']);
+      db.prepare('UPDATE users SET anon_id = COALESCE(anon_id, ?), device = COALESCE(device, ?), os = COALESCE(os, ?), browser = COALESCE(browser, ?) WHERE id = ?').run(id.anon, d.device ?? null, d.os ?? null, d.browser ?? null, r.user.id);
+      db.prepare('INSERT OR REPLACE INTO anon_links(anon_id, user_id, linked_at) VALUES (?,?,?)').run(id.anon, r.user.id, now());
+      if (r.isNew && anonRow?.ref) rewards.recordReferral(r.user.id, anonRow.ref, now());
+    } catch (e) { console.error('[link]', e.message); }
+  }
+
   async function handle(req, res, pathname) {
     const method = req.method;
     if (pathname === '/api/me' && method === 'GET') {
@@ -132,15 +146,34 @@ export function createApi({ db, env = process.env, mailer, now = () => Date.now(
       const anonRow = db.prepare('SELECT ref FROM anon WHERE id = ?').get(id.anon);
       const r = auth.verify(b.email, b.code, { ref: anonRow?.ref ?? null, consentMemory: b.consentMemory === true, remind: b.remind === true });
       if (!r.ok) return json(res, r.status, { error: r.error }), true;
-      try { // nối người ẩn danh với tài khoản để hành trình trước và sau đăng ký thành một người
-        const d = db.prepare('SELECT device, os, browser FROM anon WHERE id = ?').get(id.anon) ?? deviceOf(req.headers['user-agent']);
-        db.prepare('UPDATE users SET anon_id = COALESCE(anon_id, ?), device = COALESCE(device, ?), os = COALESCE(os, ?), browser = COALESCE(browser, ?) WHERE id = ?').run(id.anon, d.device ?? null, d.os ?? null, d.browser ?? null, r.user.id);
-        db.prepare('INSERT OR REPLACE INTO anon_links(anon_id, user_id, linked_at) VALUES (?,?,?)').run(id.anon, r.user.id, now());
-        if (r.isNew && anonRow?.ref) rewards.recordReferral(r.user.id, anonRow.ref, now());
-      } catch (e) { console.error('[link]', e.message); }
+      linkAnon(req, id, r, anonRow);
       const prev = res.getHeader('Set-Cookie');
       res.setHeader('Set-Cookie', [...(Array.isArray(prev) ? prev : prev ? [prev] : []), cookie('hm_s', r.token, { maxAgeSec: r.maxAgeSec, secure: secure(req) })]);
       return json(res, 200, { ok: true, user: r.user, isNew: r.isNew }), true;
+    }
+    // Đăng nhập bằng tài khoản ISA dùng chung (cookie isa_sso trên *.isavietnam.app). Email do trung tâm xác minh, không nhận từ trình duyệt.
+    if (pathname === '/api/auth/sso' && method === 'POST') {
+      if (!accountsOn || !ssoOn) return json(res, 404, { error: 'Chưa bật đăng nhập ISA.' }), true;
+      const id = identify(req, res);
+      if (id.user) return json(res, 200, { ok: true, user: id.user }), true;
+      const t = now(), ip = ipOf(req), hits = (ssoHits.get(ip) ?? []).filter((x) => t - x < 60_000);
+      if (hits.length >= 20) return json(res, 429, { error: 'Bạn thử lại sau ít phút nhé.' }), true;
+      ssoHits.set(ip, [...hits, t]);
+      let b; try { b = await readBody(req, 1024); } catch (e) { return json(res, 400, { error: e.message }), true; }
+      const m = /(?:^|;\s*)isa_sso=([A-Za-z0-9_-]{43})(?:;|$)/.exec(String(req.headers.cookie ?? ''));
+      if (!m) return json(res, 200, { ok: true, sso: false }), true;
+      let hub = null;
+      try { hub = await ssoLookup(m[1]); } catch { hub = null; }
+      const email = hub?.ok && typeof hub.user?.email === 'string' ? hub.user.email : '';
+      if (!email) return json(res, 200, { ok: true, sso: false }), true;
+      const anonRow = db.prepare('SELECT ref FROM anon WHERE id = ?').get(id.anon);
+      const r = auth.loginSso(email, { ref: anonRow?.ref ?? null, create: b.create === true, consentMemory: b.consentMemory === true, remind: b.remind === true });
+      if (!r.ok) return json(res, r.status, { error: r.error }), true;
+      if (r.needsSignup) return json(res, 200, { ok: true, sso: true, needsSignup: true, email: r.email }), true;
+      linkAnon(req, id, r, anonRow);
+      const prev = res.getHeader('Set-Cookie');
+      res.setHeader('Set-Cookie', [...(Array.isArray(prev) ? prev : prev ? [prev] : []), cookie('hm_s', r.token, { maxAgeSec: r.maxAgeSec, secure: secure(req) })]);
+      return json(res, 200, { ok: true, sso: true, user: r.user, isNew: r.isNew }), true;
     }
     if (pathname === '/api/auth/logout' && method === 'POST') {
       const c = parseCookies(req.headers.cookie); auth.logout(c.hm_s);

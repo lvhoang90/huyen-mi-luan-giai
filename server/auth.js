@@ -85,6 +85,28 @@ export function createAuth({ db, pepper, adminEmails = [], mailer = sendMail, no
     return { ok: true, token, user: publicUser(user), isNew, maxAgeSec: SESSION_DAYS * 86400 };
   }
 
+  /** Đăng nhập bằng tài khoản ISA dùng chung: email đã được trung tâm xác minh (không nhận từ trình duyệt).
+   *  Có tài khoản Huyền My rồi thì cấp phiên. Chưa có thì chỉ tạo khi người dùng đã tự bấm đăng ký (`create`), với đúng các ô đồng ý họ chọn.
+   *  Email quản trị luôn phải qua mã gửi email: quyền cao không dựa vào bên ngoài. */
+  function loginSso(emailRaw, { ref = null, create = false, consentMemory = false, remind = false } = {}) {
+    const email = normEmail(emailRaw), t = now();
+    if (!validEmail(email)) return { ok: false, status: 400, error: 'Email từ tài khoản ISA chưa hợp lệ.' };
+    if (admins.has(email)) return { ok: false, status: 403, error: 'Tài khoản quản trị cần đăng nhập bằng mã gửi email.' };
+    let user = db.prepare('SELECT * FROM users WHERE email = ?').get(email), isNew = false;
+    if (!user) {
+      if (!create) return { ok: true, needsSignup: true, email };
+      isNew = true;
+      db.prepare('INSERT INTO users(email, created_at, last_login, role, consent_memory, consent_at, ref) VALUES (?,?,?,?,?,?,?)')
+        .run(email, t, t, 'user', consentMemory ? 1 : 0, consentMemory ? t : null, ref);
+    } else db.prepare('UPDATE users SET last_login = ? WHERE id = ?').run(t, user.id);
+    user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    if (isNew && remind === true) db.prepare('UPDATE users SET remind_optin = 1, remind_token = COALESCE(remind_token, ?), remind_count = 0 WHERE id = ?').run(newToken(), user.id);
+    user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+    const token = crypto.randomBytes(32).toString('base64url');
+    db.prepare('INSERT INTO sessions(token_hash, user_id, created, expires) VALUES (?,?,?,?)').run(sha(token), user.id, t, t + SESSION_DAYS * DAY);
+    return { ok: true, token, user: publicUser(user), isNew, maxAgeSec: SESSION_DAYS * 86400 };
+  }
+
   const publicUser = (u) => ({ id: u.id, email: u.email, role: u.role, consentMemory: !!u.consent_memory, remind: !!u.remind_optin });
   function fromToken(token) {
     if (!token) return null;
@@ -115,5 +137,5 @@ export function createAuth({ db, pepper, adminEmails = [], mailer = sendMail, no
       db.exec('COMMIT');
     } catch (e) { db.exec('ROLLBACK'); throw e; }
   }
-  return { requestCode, verify, fromToken, logout, deleteAccount, publicUser };
+  return { requestCode, verify, loginSso, fromToken, logout, deleteAccount, publicUser };
 }
