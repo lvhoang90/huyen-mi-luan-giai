@@ -16,7 +16,7 @@ Có hiệu lực từ 05/10/2026. Chuyện bạn kể với My là chuyện riê
 
 **c. Tài khoản (nếu bạn đăng ký).** Địa chỉ email, thời điểm tạo tài khoản và đăng nhập, mã giới thiệu nếu có. Mã xác nhận 6 số chỉ lưu dạng băm, hết hạn sau 10 phút. Phiên đăng nhập lưu dạng băm.
 
-**c1. Đăng nhập chung tài khoản ISA (nếu bạn đã đăng nhập ở cổng ISA).** Máy chủ của chúng tôi hỏi cổng isavietnam.app xem trình duyệt của bạn có đang đăng nhập hay không và chỉ nhận lại địa chỉ email đó. Nếu email chưa có tài khoản ở đây, chúng tôi không tự tạo: bạn phải bấm tạo và tự chọn các ô đồng ý. Tài khoản quản trị không dùng cách này.
+**c1. Đăng nhập chung tài khoản ISA (nếu bạn đã đăng nhập ở cổng ISA).** Máy chủ của chúng tôi hỏi cổng isavietnam.app xem trình duyệt của bạn có đang đăng nhập hay không và chỉ nhận lại địa chỉ email đó. Nếu email chưa có tài khoản ở đây, chúng tôi không tự tạo: bạn phải bấm tạo và tự chọn các ô đồng ý.
 
 **c2. Email nhắc quay lại (chỉ khi bạn chọn).** Khi đăng ký, bạn có một ô riêng (mặc định không chọn) để nhận email nhắc nhẹ khi đến lúc kể tiếp. Nếu bạn chọn, chúng tôi lưu lựa chọn đó cùng một mã hủy riêng, gửi tối đa một thư mỗi 7 ngày, chỉ gửi sau khi bạn vắng ít nhất 24 giờ, và dừng hẳn sau 3 thư nếu bạn chưa quay lại. Mỗi thư có liên kết hủy một chạm; bạn cũng tắt được trong mục Tài khoản. Chúng tôi không dùng email của bạn cho quảng cáo hay chia sẻ cho bên khác.
 
