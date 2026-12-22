@@ -67,7 +67,6 @@
       <button id="btn-pace" class="icon" aria-label="Nhịp đọc" title="Nhịp đọc"><span data-ic="paceTap"></span></button>
       <a id="btn-admin" class="icon" href="/admin" hidden aria-label="Trang quản trị" title="Trang quản trị"><span data-ic="admin"></span></a>
       <button id="btn-account" class="icon" hidden aria-label="Tài khoản" title="Tài khoản"><span data-ic="account"></span></button>
-      <span data-isa-apps></span>
       <button id="btn-chart" class="icon" hidden aria-label="Xem lá số" title="Lá số của bạn"><span data-ic="chart"></span></button>
     </div>
   </header>
@@ -88,6 +87,5 @@
 
   <script>/* Phòng hờ: nếu mã mở màn không chạy được thì vẫn hiện màn chào đầy đủ */ setTimeout(function () { var v = document.getElementById("veil"); if (v && v.dataset.intro === "0" && !window.__introStarted) { v.dataset.intro = "done"; document.body.classList.add("intro-done"); } }, 5000);</script>
   <script type="module" src="/src/main.js"></script>
-<script src="https://isavietnam.app/apps/isa-apps.js" defer></script>
 </body>
 </html>
