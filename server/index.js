@@ -49,6 +49,14 @@ function limited(ip) {
   hits.set(ip, arr);
   return arr.length > 20;
 }
+// Giới hạn chung cho mọi API theo IP (chống cạo dữ liệu hàng loạt); rộng hơn giới hạn riêng của buổi trò chuyện.
+const apiHits = new Map();
+function apiLimited(ip) {
+  const now = Date.now(), arr = (apiHits.get(ip) ?? []).filter((t) => now - t < 60_000);
+  arr.push(now); apiHits.set(ip, arr);
+  return arr.length > 240;
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of apiHits) if (!v.some((t) => now - t < 60_000)) apiHits.delete(k); }, 60_000).unref();
 setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some((t) => now - t < 60_000)) hits.delete(k); }, 60_000).unref();
 
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
@@ -161,6 +169,11 @@ function serveStatic(req, res) {
 
 http.createServer(async (req, res) => {
   let { pathname } = new URL(req.url, 'http://x');
+  // Tiêu đề bảo vệ chung: không cho trang khác nhúng vào khung, khóa thẻ base và object; HSTS khi đi qua HTTPS.
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+  if (String(req.headers['x-forwarded-proto'] ?? '') === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  if (pathname.startsWith('/api/') && apiLimited(clientIp(req))) return json(res, 429, { error: 'Bạn thao tác hơi nhanh, đợi một chút rồi thử lại nhé.' });
   if (pathname.startsWith('/api/') && await api.handle(req, res, pathname)) return;
   if (pathname === '/admin' || pathname === '/admin/') { req.url = '/admin.html'; pathname = '/admin.html'; }
   if (pathname === '/kham-pha' || pathname === '/kham-pha/') { req.url = '/kham-pha.html'; pathname = '/kham-pha.html'; }
